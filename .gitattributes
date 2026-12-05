@@ -6,3 +6,4 @@ Formula/** text eol=lf
 Casks/** text eol=lf
 bucket/** text eol=lf
 packaging/** text eol=lf
+*.mjs text eol=lf
