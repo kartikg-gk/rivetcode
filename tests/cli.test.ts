@@ -419,3 +419,16 @@ describe("status view", () => {
     expect(done[1]).toMatch(/ended +\[took 1m40s\]/);
   });
 });
+
+describe("rivet installed by a package manager", () => {
+  it.each([
+    ["update", "brew", "brew upgrade rivet"],
+    ["uninstall", "brew", "brew uninstall rivet"],
+    ["update", "scoop", "scoop update rivet"],
+    ["uninstall", "scoop", "scoop uninstall rivet"],
+  ])("%s under %s points at the manager and leaves npm alone", async (command, by, hint) => {
+    expect(await runCli([command], io({ RIVET_MANAGED_BY: by }))).toBe(1);
+    expect(err.join("\n")).toContain(hint);
+    expect(out).toEqual([]);
+  });
+});

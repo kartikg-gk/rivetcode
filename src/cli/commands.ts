@@ -1116,7 +1116,23 @@ async function offerInstall(io: CliIo): Promise<void> {
   io.out(`Not installed. Later: npx ${PACKAGE} install, or npm install -g ${PACKAGE}`);
 }
 
+// Installed by a package manager (its launcher sets RIVET_MANAGED_BY): that manager owns the
+// files, so npm must not install over them or remove them.
+const MANAGERS: Record<string, { update: string; uninstall: string }> = {
+  brew: { update: "brew upgrade rivet", uninstall: "brew uninstall rivet" },
+  scoop: { update: "scoop update rivet", uninstall: "scoop uninstall rivet" },
+};
+
+function managedBy(io: CliIo, action: "update" | "uninstall"): boolean {
+  const by = io.env.RIVET_MANAGED_BY;
+  if (!by) return false;
+  const known = MANAGERS[by];
+  io.err(`rivet: this Rivet was installed with ${by}; ${action} it with: ${known ? known[action] : `${by} ${action} rivet`}`);
+  return true;
+}
+
 async function update(io: CliIo): Promise<number> {
+  if (managedBy(io, "update")) return 1;
   const mine = await ownVersion();
   io.out(`rivet ${mine}: installing the newest ${PACKAGE}...`);
   if (!(await npmRun(["install", "-g", `${PACKAGE}@latest`], io))) { io.err("rivet: the update did not finish"); return 1; }
@@ -1127,6 +1143,7 @@ async function update(io: CliIo): Promise<number> {
 }
 
 async function uninstall(io: CliIo): Promise<number> {
+  if (managedBy(io, "uninstall")) return 1;
   if (await daemonUp(io)) {
     io.out("Stopping Rivet...");
     await callDaemon(io.env, "POST", "/shutdown", undefined, 10_000).catch(() => {});

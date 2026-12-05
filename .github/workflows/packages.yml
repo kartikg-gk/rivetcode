@@ -1,0 +1,50 @@
+name: Package managers
+# When a release is published (release.yml leaves it a draft for a person to publish), the
+# Homebrew tap (kartikg-gk/homebrew-rivet) and the Scoop bucket (kartikg-gk/scoop-rivet) are
+# moved to it. Needs a PACKAGES_TOKEN secret: a fine-grained token with Contents read and
+# write on those two repos. Run it by hand to redo a version.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to publish, such as 0.1.0
+        required: true
+permissions:
+  contents: read
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version || github.event.release.tag_name }}
+      PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+      - name: Write the manifests
+        run: |
+          VERSION="${VERSION#v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          # npm gets the package after the desktop builds; wait for it rather than fail.
+          for i in $(seq 1 30); do npm view "rivet-code@$VERSION" version >/dev/null 2>&1 && break; echo "waiting for rivet-code@$VERSION on npm"; sleep 20; done
+          node scripts/package-manifests.mjs "$VERSION" "$RUNNER_TEMP/out"
+      - name: Push to the tap and the bucket
+        run: |
+          if [ -z "$PACKAGES_TOKEN" ]; then echo "No PACKAGES_TOKEN secret: copy $RUNNER_TEMP/out by hand"; exit 0; fi
+          push() {
+            repo="$1"; from="$2"
+            git clone --depth 1 "https://x-access-token:$PACKAGES_TOKEN@github.com/kartikg-gk/$repo.git" "$RUNNER_TEMP/$repo"
+            cp -R "$from"/. "$RUNNER_TEMP/$repo"/
+            cd "$RUNNER_TEMP/$repo"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            if git diff --cached --quiet; then echo "$repo already at $VERSION"; else git commit -m "rivet $VERSION" && git push; fi
+            cd - >/dev/null
+          }
+          push homebrew-rivet "$RUNNER_TEMP/out/homebrew"
+          push scoop-rivet "$RUNNER_TEMP/out/scoop"
