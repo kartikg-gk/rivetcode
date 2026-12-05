@@ -152,7 +152,7 @@ export function render(hashes) {
 }
 
 export const WINGET_ID = "kartikg-gk.Rivet";
-const WINGET_SCHEMA = "1.10.0";
+const WINGET_SCHEMA = "1.28.0";
 const wingetHeader = (kind) =>
   `# yaml-language-server: $schema=https://aka.ms/winget-manifest.${kind}.${WINGET_SCHEMA}.schema.json\n`;
 
