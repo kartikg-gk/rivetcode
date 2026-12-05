@@ -39,19 +39,26 @@ curl -fsSL https://kartikg-gk.github.io/rivetcode/install.sh | sh
 Homebrew (macOS, Linux):
 
 ```bash
-brew install kartikg-gk/rivet/rivet                # rivet command
-brew install --cask kartikg-gk/rivet/rivet-desktop # desktop app (Apple Silicon)
+brew tap kartikg-gk/rivet https://github.com/kartikg-gk/rivetcode
+brew install rivet                 # rivet command
+brew install --cask rivet-desktop  # desktop app (Apple Silicon)
+```
+
+winget (Windows, desktop app):
+
+```powershell
+winget install kartikg-gk.Rivet
 ```
 
 Scoop (Windows):
 
 ```powershell
-scoop bucket add rivet https://github.com/kartikg-gk/scoop-rivet
+scoop bucket add rivet https://github.com/kartikg-gk/rivetcode
 scoop install rivet           # rivet command
 scoop install rivet-desktop   # desktop app
 ```
 
-Update with `brew upgrade` or `scoop update`; `rivet update` leaves these installs to their package manager.
+Update with `brew upgrade`, `winget upgrade` or `scoop update`; `rivet update` leaves brew and Scoop installs to them.
 
 ### Desktop app
 

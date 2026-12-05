@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-// Writes the Homebrew tap and Scoop bucket files for one release:
-//   node scripts/package-manifests.mjs 0.1.0 <out dir>
-// <out dir>/homebrew gets Formula/rivet.rb and Casks/rivet-desktop.rb (the kartikg-gk/homebrew-rivet repo),
-// <out dir>/scoop gets bucket/rivet.json and bucket/rivet-desktop.json (the kartikg-gk/scoop-rivet repo).
+// Writes the package manager files for one release:
+//   node scripts/package-manifests.mjs 0.1.0 <out dir>            Homebrew and Scoop
+//   node scripts/package-manifests.mjs 0.1.0 <out dir> --winget   winget's three manifests
+// This repo is its own Homebrew tap (Formula/, Casks/) and Scoop bucket (bucket/), so the
+// Package managers workflow writes them into the repo root. The winget manifests go to
+// microsoft/winget-pkgs; the first by hand, later ones through winget-releaser.
 // The hashes come from the published files themselves: the npm tarball and the GitHub release.
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -142,10 +144,36 @@ export function scoopDesktop({ version, portableSha256 }) {
 
 export function render(hashes) {
   return {
-    "homebrew/Formula/rivet.rb": homebrewFormula(hashes),
-    "homebrew/Casks/rivet-desktop.rb": homebrewCask(hashes),
-    "scoop/bucket/rivet.json": scoopCli(hashes),
-    "scoop/bucket/rivet-desktop.json": scoopDesktop(hashes),
+    "Formula/rivet.rb": homebrewFormula(hashes),
+    "Casks/rivet-desktop.rb": homebrewCask(hashes),
+    "bucket/rivet.json": scoopCli(hashes),
+    "bucket/rivet-desktop.json": scoopDesktop(hashes),
+  };
+}
+
+export const WINGET_ID = "kartikg-gk.Rivet";
+const WINGET_SCHEMA = "1.10.0";
+const wingetHeader = (kind) =>
+  `# yaml-language-server: $schema=https://aka.ms/winget-manifest.${kind}.${WINGET_SCHEMA}.schema.json\n`;
+
+// The NSIS installer electron-builder makes; winget passes /S itself for nullsoft.
+export function renderWinget({ version, setupSha256, releaseDate }) {
+  const dir = `${WINGET_ID}/${version}`;
+  const common = `PackageIdentifier: ${WINGET_ID}\nPackageVersion: ${version}\n`;
+  return {
+    [`${dir}/${WINGET_ID}.yaml`]: wingetHeader("version") + common +
+      `DefaultLocale: en-US\nManifestType: version\nManifestVersion: ${WINGET_SCHEMA}\n`,
+    [`${dir}/${WINGET_ID}.installer.yaml`]: wingetHeader("installer") + common +
+      `InstallerType: nullsoft\nUpgradeBehavior: install\nReleaseDate: ${releaseDate}\nInstallers:\n` +
+      `- Architecture: x64\n  InstallerUrl: ${asset(version, `Rivet-Setup-${version}.exe`)}\n  InstallerSha256: ${setupSha256.toUpperCase()}\n` +
+      `ManifestType: installer\nManifestVersion: ${WINGET_SCHEMA}\n`,
+    [`${dir}/${WINGET_ID}.locale.en-US.yaml`]: wingetHeader("defaultLocale") + common +
+      `PackageLocale: en-US\nPublisher: kartikg-gk\nPublisherUrl: https://github.com/kartikg-gk\n` +
+      `PublisherSupportUrl: ${HOMEPAGE}/issues\nPackageName: Rivet\nPackageUrl: ${HOMEPAGE}\nLicense: MIT\n` +
+      `LicenseUrl: ${HOMEPAGE}/blob/HEAD/LICENSE\nShortDescription: ${DESCRIPTION}\n` +
+      `Description: Rivet runs the coding agents you already have (Claude Code, Codex) side by side, each worker in its own git worktree, with an orchestrator that splits a goal into workers and opens the pull requests.\n` +
+      `Tags:\n- ai\n- claude-code\n- codex\n- coding-agent\n- git-worktree\n` +
+      `ReleaseNotesUrl: ${HOMEPAGE}/releases/tag/v${version}\nManifestType: defaultLocale\nManifestVersion: ${WINGET_SCHEMA}\n`,
   };
 }
 
@@ -160,23 +188,31 @@ async function releaseHashes(version) {
   const headers = { accept: "application/vnd.github+json", ...(process.env.GH_TOKEN ? { authorization: `Bearer ${process.env.GH_TOKEN}` } : {}) };
   const res = await fetch(`https://api.github.com/repos/${REPO}/releases/tags/v${version}`, { headers });
   if (!res.ok) throw new Error(`release v${version}: HTTP ${res.status} (is it published?)`);
-  const assets = (await res.json()).assets ?? [];
+  const release = await res.json();
+  const assets = release.assets ?? [];
   const hashOf = async (name) => {
     const found = assets.find((a) => a.name === name);
     if (!found) throw new Error(`release v${version} has no ${name}`);
     return found.digest?.startsWith("sha256:") ? found.digest.slice(7) : sha256Of(found.browser_download_url);
   };
-  return { dmgSha256: await hashOf(`Rivet-${version}-arm64.dmg`), portableSha256: await hashOf(`Rivet-${version}-portable.exe`) };
+  return {
+    dmgSha256: await hashOf(`Rivet-${version}-arm64.dmg`),
+    portableSha256: await hashOf(`Rivet-${version}-portable.exe`),
+    setupSha256: await hashOf(`Rivet-Setup-${version}.exe`),
+    releaseDate: String(release.published_at ?? release.created_at).slice(0, 10),
+  };
 }
 
 async function main() {
-  const [version, out] = process.argv.slice(2);
-  if (!version || !out || !/^\d+\.\d+\.\d+$/.test(version)) {
-    console.error("usage: node scripts/package-manifests.mjs <version> <out dir>");
+  const [version, out, flag] = process.argv.slice(2);
+  if (!version || !out || !/^\d+\.\d+\.\d+$/.test(version) || (flag && flag !== "--winget")) {
+    console.error("usage: node scripts/package-manifests.mjs <version> <out dir> [--winget]");
     process.exit(2);
   }
-  const hashes = { version, tarballSha256: await sha256Of(tarball(version)), ...(await releaseHashes(version)) };
-  for (const [path, text] of Object.entries(render(hashes))) {
+  const release = await releaseHashes(version);
+  const files = flag === "--winget" ? renderWinget({ version, ...release })
+    : render({ version, tarballSha256: await sha256Of(tarball(version)), ...release });
+  for (const [path, text] of Object.entries(files)) {
     const file = join(resolve(out), path);
     await mkdir(dirname(file), { recursive: true });
     await writeFile(file, text);

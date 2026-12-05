@@ -1,8 +1,11 @@
 name: Package managers
-# When a release is published (release.yml leaves it a draft for a person to publish), the
-# Homebrew tap (kartikg-gk/homebrew-rivet) and the Scoop bucket (kartikg-gk/scoop-rivet) are
-# moved to it. Needs a PACKAGES_TOKEN secret: a fine-grained token with Contents read and
-# write on those two repos. Run it by hand to redo a version.
+# When a release is published (release.yml leaves it a draft for a person to publish):
+# - Homebrew and Scoop: this repo is the tap (Formula/, Casks/) and the bucket (bucket/), so
+#   their files are rewritten for the release and committed to the default branch.
+# - winget: winget-releaser opens the pull request to microsoft/winget-pkgs. It needs a
+#   WINGET_TOKEN secret (a classic token with public_repo) and a fork of winget-pkgs under
+#   kartikg-gk, and the package's first version already in winget (see packaging/winget).
+# Run it by hand to redo a version.
 on:
   release:
     types: [published]
@@ -13,15 +16,19 @@ on:
         required: true
 permissions:
   contents: read
+concurrency: package-managers
 jobs:
-  bump:
+  brew-scoop:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       VERSION: ${{ inputs.version || github.event.release.tag_name }}
-      PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: 24
@@ -31,20 +38,31 @@ jobs:
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           # npm gets the package after the desktop builds; wait for it rather than fail.
           for i in $(seq 1 30); do npm view "rivet-code@$VERSION" version >/dev/null 2>&1 && break; echo "waiting for rivet-code@$VERSION on npm"; sleep 20; done
-          node scripts/package-manifests.mjs "$VERSION" "$RUNNER_TEMP/out"
-      - name: Push to the tap and the bucket
+          node scripts/package-manifests.mjs "$VERSION" .
+      - name: Commit them
         run: |
-          if [ -z "$PACKAGES_TOKEN" ]; then echo "No PACKAGES_TOKEN secret: copy $RUNNER_TEMP/out by hand"; exit 0; fi
-          push() {
-            repo="$1"; from="$2"
-            git clone --depth 1 "https://x-access-token:$PACKAGES_TOKEN@github.com/kartikg-gk/$repo.git" "$RUNNER_TEMP/$repo"
-            cp -R "$from"/. "$RUNNER_TEMP/$repo"/
-            cd "$RUNNER_TEMP/$repo"
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add -A
-            if git diff --cached --quiet; then echo "$repo already at $VERSION"; else git commit -m "rivet $VERSION" && git push; fi
-            cd - >/dev/null
-          }
-          push homebrew-rivet "$RUNNER_TEMP/out/homebrew"
-          push scoop-rivet "$RUNNER_TEMP/out/scoop"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula Casks bucket
+          if git diff --cached --quiet; then echo "Homebrew and Scoop already at $VERSION"; exit 0; fi
+          git commit -m "Homebrew and Scoop: rivet $VERSION"
+          git push origin "HEAD:${{ github.event.repository.default_branch }}"
+  winget:
+    runs-on: windows-latest
+    steps:
+      - name: Check for the token
+        id: token
+        shell: bash
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if [ -z "$WINGET_TOKEN" ]; then echo "No WINGET_TOKEN secret: winget is not updated"; echo "ok=false" >> "$GITHUB_OUTPUT"; else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.token.outputs.ok == 'true'
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: kartikg-gk.Rivet
+          # The version comes from the tag, without its leading v.
+          release-tag: ${{ inputs.version && format('v{0}', inputs.version) || github.event.release.tag_name }}
+          installers-regex: '^Rivet-Setup-[\d.]+\.exe$'
+          fork-user: kartikg-gk
+          token: ${{ secrets.WINGET_TOKEN }}

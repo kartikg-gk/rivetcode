@@ -2,4 +2,7 @@ bin/rivet text eol=lf
 *.sh text eol=lf
 *.sh text eol=lf
 bin/* text eol=lf
+Formula/** text eol=lf
+Casks/** text eol=lf
+bucket/** text eol=lf
 packaging/** text eol=lf
